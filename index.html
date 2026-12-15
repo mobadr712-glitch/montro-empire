@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MONTRO EMPIRE V2</title>
+<meta name="claude:search" content="لعبة محاكاة عقارية ثلاثية الأبعاد بأربع مدن (برج العرب، الساحل، التجمع، أكتوبر): اشترِ أراضي، ابنِ فيلات وأبراج ومولات وكمبوندات، دورة ليل ونهار وعربيات ماشية. شبيهة بـ City Builder.">
+<style>
+:root{--bg:#0f172a;--panel:rgba(15,23,42,.9);--gold:#facc15}
+html,body{height:100%}
+body{margin:0;font-family:Tahoma,Arial,sans-serif;background:var(--bg);color:#fff;overflow:hidden;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#ui{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;background:var(--panel);padding:10px;border-radius:14px;width:260px;max-width:calc(100% - 16px);max-height:calc(100% - 80px);overflow:auto;z-index:10}
+h2{margin:0 0 4px;color:var(--gold);font-size:17px}
+.stat{font-size:13px;margin:2px 0}
+button{width:100%;padding:8px;margin:3px 0;border:0;border-radius:9px;font-weight:bold;cursor:pointer;color:#0f172a;font-size:12px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.city{background:#334155;color:#fff;border:2px solid transparent}.city.on{background:var(--gold);color:#000}
+#msg{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--gold);color:#000;padding:9px 14px;border-radius:10px;font-weight:bold;max-width:90%;text-align:center;z-index:10}
+#time{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:8px;background:rgba(0,0,0,.6);padding:8px;border-radius:10px;font-size:12px}
+</style>
+</head>
+<body>
+<div id="ui">
+ <h2>🏙️ MONTRO EMPIRE V2</h2>
+ <div class="stat">💰 <span id="money"></span> ج | ⭐ <span id="level"></span></div>
+ <div class="stat">🏠 مباني: <span id="nb">0</span> | 🏘️ كمبوندات: <span id="nc">0</span></div>
+ <div class="stat">📈 دخل كل 10ث: <span id="income">0</span> ج</div>
+ <div class="stat">🏦 ديون: <span id="debt">0</span> ج (فايدة 1% كل 10ث)</div>
+ <div class="stat">📍 <span id="cityName"></span> | 🌍 <span id="sel">مفيش</span></div>
+ <div id="cityBtns"></div>
+ <button id="bBuy" style="background:#4ade80"></button>
+ <button id="bVilla" style="background:#f8fafc">🏡 فيلا - 20K | إيجار 1.2K</button>
+ <button id="bTower" style="background:#93c5fd">🏢 برج - 60K | إيجار 4K</button>
+ <button id="bMall" style="background:#fb923c">🛍️ مول - 120K | إيجار 9K</button>
+ <button id="bComp" style="background:#c084fc">🏘️ كمبوند (4 أراضي 2×2) - 250K | إيجار 25K</button>
+ <button id="bSell" style="background:#f87171">💸 بيع المبنى المختار (70%)</button>
+ <button id="bLoan" style="background:#fde68a">🏦 خد قرض 100K</button>
+ <button id="bRepay" style="background:#a7f3d0">✅ سدّد 100K</button>
+ <button id="bReset" style="background:#475569;color:#fff">🔄 ابدأ من جديد</button>
+</div>
+<div id="time">🕐 <span id="clock">نهار ☀️</span><br><span id="event">📊 السوق مستقر</span></div>
+<div id="msg">دوس على أي أرض عشان تشتريها · اسحب للدوران</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), fmt=n=>Math.round(n).toLocaleString('en-US');
+const COST={villa:20000,tower:60000,mall:120000,compound:250000}, RENT={villa:1200,tower:4000,mall:9000,compound:25000}, LAND_BASE=20000, GOAL=1e7;
+const CITIES={
+ borg:{name:'برج العرب',land:20000,rent:1,unlock:0,color:0x22c55e},
+ sahel:{name:'الساحل',land:60000,rent:1.6,unlock:500000,color:0x38bdf8},
+ tagamoa:{name:'التجمع',land:120000,rent:2.4,unlock:1500000,color:0xa78bfa},
+ october:{name:'أكتوبر',land:90000,rent:2,unlock:3000000,color:0xf97316}};
+let money=250000, cur='borg', selected=null, debt=0, bankrupt=false;
+
+const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,1000);
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); document.body.appendChild(renderer.domElement);
+const sun=new THREE.DirectionalLight(0xffffff,1.2); sun.position.set(20,50,20); const amb=new THREE.AmbientLight(0xffffff,.7); scene.add(sun,amb);
+
+const mat=(c,o)=>new THREE.MeshLambertMaterial(Object.assign({color:c},o||{}));
+const M={ground:mat(0x4ade80),road:mat(0x1e293b),white:mat(0xffffff),roof:mat(0xef4444),roof2:mat(0x0ea5e9),tower:mat(0x93c5fd),mall:mat(0xfb923c),trunk:mat(0x92400e),leaf:mat(0x16a34a),win:mat(0xfacc15,{emissive:0xfacc15,emissiveIntensity:.1}),gate:mat(0xfacc15,{emissive:0xfacc15,emissiveIntensity:.3})};
+const G={plot:new THREE.BoxGeometry(6,.5,6),villa:new THREE.BoxGeometry(4,2.5,4),roof:new THREE.ConeGeometry(3.5,2,4),tower:new THREE.BoxGeometry(4,12,4),mall:new THREE.BoxGeometry(6,5,6),cv:new THREE.BoxGeometry(5,3,5),cr:new THREE.ConeGeometry(4,2,4),strip:new THREE.BoxGeometry(4.2,.5,.2),gate:new THREE.BoxGeometry(8,4,.6),trunk:new THREE.CylinderGeometry(.3,.3,2),leaf:new THREE.SphereGeometry(1.5,8,8),car:new THREE.BoxGeometry(2,.8,1)};
+const add=(geo,m,x,y,z,parent)=>{const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); (parent||scene).add(o); return o;};
+
+// الأرضية والطرق (الطرق بين الأراضي: ±5 و±15 و±25)
+const ground=add(new THREE.PlaneGeometry(90,90),M.ground,0,0,0); ground.rotation.x=-Math.PI/2;
+const roadH=new THREE.PlaneGeometry(90,3), roadV=new THREE.PlaneGeometry(3,90);
+for(const i of [-25,-15,-5,5,15,25]){ add(roadH,M.road,0,.02,i).rotation.x=-Math.PI/2; add(roadV,M.road,i,.02,0).rotation.x=-Math.PI/2; }
+// شجر على الأطراف بس، عشان ميتداخلش مع الأراضي
+for(let i=0;i<24;i++){ const a=i/24*Math.PI*2, x=Math.cos(a)*40, z=Math.sin(a)*40; add(G.trunk,M.trunk,x,1,z); add(G.leaf,M.leaf,x,3.2,z); }
+// عربيات على الطرق الأفقية
+const cars=[]; [-15,-5,5,15].forEach((z,i)=>{ for(let k=0;k<2;k++){ const m=mat([0xef4444,0x3b82f6,0xfacc15,0xffffff][(i+k)%4]); cars.push({mesh:add(G.car,m,-40+k*40,.6,z+(k?1:-1)*.8),speed:(.15+Math.random()*.2)*(k?-1:1)}); } });
+
+// المدن: كل مدينة ليها شبكة أراضي وحالة مستقلة
+const keyOf=(gx,gz)=>gx+','+gz;
+for(const [k,c] of Object.entries(CITIES)){
+ c.unlocked=c.unlock===0; c.group=new THREE.Group(); c.group.visible=k===cur; scene.add(c.group); c.plots={};
+ for(let gx=-2;gx<=2;gx++) for(let gz=-2;gz<=2;gz++){
+  const p=add(G.plot,mat(c.color),gx*10,.25,gz*10,c.group);
+  p.userData={gx,gz,owned:false,built:null,group:null,anchor:null,cells:null,city:k}; c.plots[keyOf(gx,gz)]=p;
+ }
+}
+const city=()=>CITIES[cur], plotsOf=c=>Object.values(c.plots);
+
+function mkBuilding(type,p){
+ const g=new THREE.Group(), x=p.position.x, z=p.position.z; scene.add(g); city().group.add(g);
+ if(type==='villa'){ add(G.villa,M.white,x,1.75,z,g); const r=add(G.roof,M.roof,x,4,z,g); r.rotation.y=Math.PI/4; }
+ else if(type==='tower'){ add(G.tower,M.tower,x,6.5,z,g); for(let i=0;i<4;i++) add(G.strip,M.win,x,2.5+i*2.5,z+2.1,g); }
+ else { add(G.mall,M.mall,x,3,z,g); for(let i=0;i<2;i++) add(G.strip,M.win,x,2+i*2,z+3.1,g); }
+ return g;
+}
+function mkCompound(p,cells){
+ const g=new THREE.Group(), cx=p.position.x+5, cz=p.position.z+5; city().group.add(g);
+ for(const c of cells){ add(G.cv,M.white,c.position.x,2,c.position.z,g); const r=add(G.cr,M.roof2,c.position.x,4.5,c.position.z,g); r.rotation.y=Math.PI/4; add(G.strip,M.win,c.position.x,2,c.position.z+2.6,g); }
+ add(G.gate,M.gate,cx,2,cz+8.6,g); return g;
+}
+
+function msg(t){ $('msg').textContent=t; }
+function stats(){ let nb=0,nc=0,inc=0; for(const c of Object.values(CITIES)) for(const p of plotsOf(c)){ const u=p.userData; if(u.built&&!u.anchor){ if(u.built==='compound')nc++; else nb++; inc+=RENT[u.built]*c.rent*ev.mul; } } return {nb,nc,inc}; }
+function levelName(){ return money>=5e6?'Tycoon 👑':money>=1e6?'مطور محترف':money>=3e5?'مطور صاعد':'مبتدئ'; }
+function cellsFor(p){ const {gx,gz}=p.userData, c=city(); const cs=[p,c.plots[keyOf(gx+1,gz)],c.plots[keyOf(gx,gz+1)],c.plots[keyOf(gx+1,gz+1)]]; return cs.every(q=>q&&q.userData.owned&&!q.userData.built)?cs:null; }
+function update(){
+ const s=stats(), u=selected&&selected.userData, c=city();
+ $('money').textContent=fmt(money); $('level').textContent=levelName(); $('nb').textContent=s.nb; $('nc').textContent=s.nc; $('income').textContent=fmt(s.inc);
+ $('cityName').textContent=c.name; $('sel').textContent=u?`(${u.gx},${u.gz})`:'مفيش';
+ $('bBuy').textContent=`🛒 اشتري الأرض - ${fmt(c.land)} ج`; $('bBuy').disabled=!u||u.owned||money<c.land;
+ for(const t of ['villa','tower','mall']) $('b'+t[0].toUpperCase()+t.slice(1)).disabled=!u||!u.owned||!!u.built||money<COST[t];
+ $('bComp').disabled=!u||!u.owned||!!u.built||money<COST.compound||!cellsFor(selected);
+ $('bSell').disabled=!u||!u.built;
+ for(const [k,cc] of Object.entries(CITIES)){ const b=$('c_'+k); b.className='city'+(k===cur?' on':''); b.textContent=(cc.unlocked?'📍 ':'🔒 ')+cc.name+(cc.unlocked?'':` - ${fmt(cc.unlock)} لفتح`); }
+ for(const p of plotsOf(c)) p.material.color.set(p===selected?0xef4444:p.userData.owned?0xfacc15:c.color);
+ $('debt').textContent=fmt(debt); $('bLoan').disabled=bankrupt||maxDebt()-debt<=0; $('bRepay').disabled=bankrupt||debt<=0||money<=0;
+ if(bankrupt) document.querySelectorAll('#ui button').forEach(b=>{ if(b.id!=='bReset') b.disabled=true; });
+ else if(money-debt>=GOAL) msg('👑 انت بقيت TYCOON! صافي ثروتك وصل 10 مليون!');
+ save();
+}
+$('cityBtns').innerHTML=Object.keys(CITIES).map(k=>`<button class="city" id="c_${k}"></button>`).join('');
+for(const k of Object.keys(CITIES)) $('c_'+k).onclick=()=>{
+ const c=CITIES[k];
+ if(!c.unlocked){ if(money<c.unlock) return msg(`محتاج ${fmt(c.unlock)} ج عشان تفتح ${c.name}`); money-=c.unlock; c.unlocked=true; }
+ CITIES[cur].group.visible=false; cur=k; c.group.visible=true; selected=null; update(); msg(`وصلت ${c.name} - الأرض هنا ${fmt(c.land)} ج`);
+};
+$('bBuy').onclick=()=>{ money-=city().land; selected.userData.owned=true; update(); msg('مبروك! اشتريت الأرض'); };
+const mk=t=>()=>{ const u=selected.userData; money-=COST[t]; u.built=t; u.group=mkBuilding(t,selected); update(); msg('تم البناء! الإيجار كل 10 ثواني'); };
+$('bVilla').onclick=mk('villa'); $('bTower').onclick=mk('tower'); $('bMall').onclick=mk('mall');
+$('bComp').onclick=()=>{ const cs=cellsFor(selected); money-=COST.compound; selected.userData.group=mkCompound(selected,cs); cs.forEach(q=>{ q.userData.built='compound'; if(q!==selected) q.userData.anchor=selected; }); selected.userData.cells=cs; update(); msg('🏘️ مبروك! بنيت كمبوند MONTRO كامل'); };
+$('bSell').onclick=()=>{
+ const a=selected.userData.anchor||selected, u=a.userData, gain=Math.round(COST[u.built]*.7);
+ city().group.remove(u.group); u.group=null; (u.cells||[a]).forEach(q=>{ q.userData.built=null; q.userData.anchor=null; }); u.cells=null;
+ money+=gain; update(); msg(`بعت المبنى وكسبت ${fmt(gain)} ج`);
+};
+// أحداث السوق: طفرة، ركود، رفع فايدة، موسم صيف
+const EVENTS=[{n:'🚀 طفرة عقارية: الإيجارات ×1.5',mul:1.5,int:1},{n:'📉 ركود: الإيجارات ×0.6',mul:.6,int:1},{n:'🏦 رفع الفايدة: الفايدة ×2',mul:1,int:2},{n:'☀️ موسم صيف: الإيجارات ×1.3',mul:1.3,int:1}];
+let ev={n:'📊 السوق مستقر',mul:1,int:1,left:0}, cool=4;
+function tickEvent(){
+ if(ev.left>0){ ev.left--; if(ev.left===0){ ev={n:'📊 السوق مستقر',mul:1,int:1,left:0}; cool=3+Math.floor(Math.random()*4); } }
+ else if(--cool<=0){ const e=EVENTS[Math.floor(Math.random()*EVENTS.length)]; ev={n:e.n,mul:e.mul,int:e.int,left:4+Math.floor(Math.random()*3)}; }
+ $('event').textContent=ev.n; }
+setInterval(()=>{ if(bankrupt) return; tickEvent(); const s=stats(), interest=Math.round(debt*.01*ev.int); money+=s.inc-interest;
+ if(debt>0&&money-debt+builtValue()*.7<0){ bankrupt=true; msg('💥 أفلست! الديون أكبر من ثروتك. دوس "ابدأ من جديد"'); }
+ else if(s.inc>0||interest>0) msg(`+ ${fmt(s.inc)} إيجار${interest?` − ${fmt(interest)} فايدة`:''}`);
+ update(); },10000);
+
+// القروض: الحد الأقصى 300K + نص قيمة المباني
+function builtValue(){ let v=0; for(const c of Object.values(CITIES)) for(const p of plotsOf(c)){ const u=p.userData; if(u.built&&!u.anchor) v+=COST[u.built]; } return v; }
+const maxDebt=()=>300000+Math.round(.5*builtValue());
+$('bLoan').onclick=()=>{ const a=Math.min(100000,maxDebt()-debt); if(a<=0) return msg('وصلت للحد الأقصى للقروض'); debt+=a; money+=a; update(); msg(`خدت قرض ${fmt(a)} ج - فايدة 1% كل 10 ثواني`); };
+$('bRepay').onclick=()=>{ const a=Math.min(100000,debt,money); if(a<=0) return msg('مفيش فلوس أو ديون للسداد'); debt-=a; money-=a; update(); msg(`سددت ${fmt(a)} ج`); };
+
+// الحفظ والتحميل (localStorage)
+const KEY='montro_v2';
+function save(){ try{ const d={v:2,money,cur,debt,bankrupt,cities:{}}; for(const [k,c] of Object.entries(CITIES)) d.cities[k]={u:c.unlocked,p:plotsOf(c).filter(p=>p.userData.owned).map(p=>{const u=p.userData; return [u.gx,u.gz,u.built||0,u.cells?1:0];})}; localStorage.setItem(KEY,JSON.stringify(d)); }catch(e){} }
+function load(){ let d; try{ d=JSON.parse(localStorage.getItem(KEY)); }catch(e){} if(!d||typeof d.money!=='number'||(d.v&&d.v>2)) return;
+ money=d.money; debt=Number(d.debt)||0; bankrupt=!!d.bankrupt; const keep=d.cur in CITIES?d.cur:'borg';
+ for(const [k,c] of Object.entries(CITIES)){ const s=d.cities&&d.cities[k]; if(!s||!Array.isArray(s.p)) continue; c.unlocked=c.unlocked||!!s.u; cur=k;
+  for(const [gx,gz] of s.p){ const p=c.plots[keyOf(gx,gz)]; if(p) p.userData.owned=true; }
+  for(const [gx,gz,b,a] of s.p){ const p=c.plots[keyOf(gx,gz)]; if(!p||!b) continue;
+   if(b==='compound'){ if(a){ const cs=cellsFor(p); if(cs){ p.userData.group=mkCompound(p,cs); cs.forEach(q=>{ q.userData.built='compound'; if(q!==p) q.userData.anchor=p; }); p.userData.cells=cs; } } }
+   else if(COST[b]){ p.userData.built=b; p.userData.group=mkBuilding(b,p); } } }
+ cur=keep; for(const [k,c] of Object.entries(CITIES)) c.group.visible=k===cur; }
+let resetArmed=false;
+$('bReset').onclick=()=>{ if(!resetArmed){ resetArmed=true; $('bReset').textContent='⚠️ دوس تاني للتأكيد (هتخسر كل حاجة)'; setTimeout(()=>{ resetArmed=false; $('bReset').textContent='🔄 ابدأ من جديد'; },4000); return; } try{ localStorage.removeItem(KEY); }catch(e){} location.reload(); };
+
+// كاميرا: سحب = دوران، عجلة = زوم، نقرة = اختيار
+let theta=Math.PI/4, phi=1, radius=60, down=null, moved=0;
+const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(), el=renderer.domElement;
+el.addEventListener('pointerdown',e=>{ down={x:e.clientX,y:e.clientY}; moved=0; });
+addEventListener('pointermove',e=>{ if(!down) return; const dx=e.clientX-down.x, dy=e.clientY-down.y; moved+=Math.abs(dx)+Math.abs(dy); theta-=dx*.006; phi=Math.min(1.4,Math.max(.3,phi-dy*.006)); down={x:e.clientX,y:e.clientY}; });
+addEventListener('pointerup',e=>{
+ if(down&&moved<5&&e.target===el){ mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1); ray.setFromCamera(mouse,camera);
+  const h=ray.intersectObjects(plotsOf(city()))[0]; if(h){ selected=h.object; update(); msg(selected.userData.owned?'أرضك، ابني عليها أو اختار 4 أراضي لكمبوند':'للبيع، دوس اشتري'); } }
+ down=null; });
+el.addEventListener('wheel',e=>{ e.preventDefault(); radius=Math.min(100,Math.max(25,radius+e.deltaY*.05)); },{passive:false});
+addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+// ليل ونهار: الإضاءة والسما وشبابيك العمارات
+let t=0, night=null; const day=new THREE.Color(0x87ceeb), nite=new THREE.Color(0x0f172a);
+(function loop(){ requestAnimationFrame(loop); t+=.002;
+ const k=(Math.sin(t)+1)/2; scene.background=day.clone().lerp(nite,1-k); sun.intensity=.3+.9*k; amb.intensity=.3+.4*k; M.win.emissiveIntensity=.1+1.2*(1-k);
+ const n=k<.4; if(n!==night){ night=n; $('clock').textContent=n?'ليل 🌙 - الإضاءة شغالة':'نهار ☀️'; }
+ cars.forEach(c=>{ c.mesh.position.x+=c.speed; if(c.mesh.position.x>42) c.mesh.position.x=-42; if(c.mesh.position.x<-42) c.mesh.position.x=42; });
+ camera.position.set(radius*Math.sin(phi)*Math.cos(theta),radius*Math.cos(phi),radius*Math.sin(phi)*Math.sin(theta)); camera.lookAt(0,0,0); renderer.render(scene,camera); })();
+load(); update();
+</script>
+</body>
+</html>
